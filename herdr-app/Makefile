@@ -2,7 +2,7 @@ APP_HOME ?= ${HOME}/.config/herdr-app
 
 # The app home is created by Herdr on first run; run `make init` after that.
 # Only personal files are tracked: settings, keys, the cloned layout, the
-# catppuccin theme and the two custom mods. App-written state (view.json,
+# catppuccin theme and the custom mods. App-written state (view.json,
 # shared.json, installed.json, layouts/.state, jsconfig.json, *.d.ts inside
 # mods) stays out of the repo. Herdr writes settings.json and the shown
 # layout through these symlinks, so the repo follows live changes.
@@ -14,7 +14,9 @@ init:
 	ln -svf ${CURDIR}/settings.json ${APP_HOME}/settings.json
 	ln -svf ${CURDIR}/themes/catppuccin.json ${APP_HOME}/themes/catppuccin.json
 	ln -svf ${CURDIR}/layouts/my-main.json ${APP_HOME}/layouts/my-main.json
-	mkdir -p ${APP_HOME}/mods/my-picker ${APP_HOME}/mods/my-tabs
+	mkdir -p ${APP_HOME}/mods/my-picker ${APP_HOME}/mods/my-tabs ${APP_HOME}/mods/my-pane
+	ln -svf ${CURDIR}/mods/my-pane/main.js ${APP_HOME}/mods/my-pane/main.js
+	ln -svf ${CURDIR}/mods/my-pane/mod.json ${APP_HOME}/mods/my-pane/mod.json
 	ln -svf ${CURDIR}/mods/my-picker/main.js ${APP_HOME}/mods/my-picker/main.js
 	ln -svf ${CURDIR}/mods/my-picker/mod.json ${APP_HOME}/mods/my-picker/mod.json
 	ln -svf ${CURDIR}/mods/my-tabs/main.js ${APP_HOME}/mods/my-tabs/main.js
@@ -28,6 +30,7 @@ init:
 clean:
 	for f in keys.json settings.json themes/catppuccin.json layouts/my-main.json \
 		mods/my-picker/main.js mods/my-picker/mod.json \
+		mods/my-pane/main.js mods/my-pane/mod.json \
 		mods/my-tabs/main.js mods/my-tabs/mod.json \
 		mods/my-tabs/win-close.svg mods/my-tabs/win-max.svg \
 		mods/my-tabs/win-min.svg mods/my-tabs/win-restore.svg; do \

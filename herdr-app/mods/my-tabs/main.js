@@ -1,6 +1,35 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, exec, focused, notify, terminalRows } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, setShared, exec, focused, notify, terminalRows } from "herdr";
+
+// Space colors: same rule and shared "space.colors" store as my-picker, so the
+// chips here match the picker's.
+const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+const PROJECT_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
+function spaceColors() {
+  const ids = new Set(spaces().map((p) => p.id));
+  const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
+  let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") ?? {}).length;
+  for (const p of spaces()) {
+    if (kept[p.id] || p.name === "~") continue;
+    const uses = (c) => Object.values(kept).filter((v) => v === c).length;
+    kept[p.id] = PROJECT_COLORS.reduce((best, c) => (uses(c) < uses(best) ? c : best));
+    changed = true;
+  }
+  if (changed) setShared("space.colors", kept);
+  return kept;
+}
+function spaceColor(t, p) {
+  if (p.name === "~") return t.dim;
+  const c = spaceColors()[p.id] ?? PROJECT_COLORS[0];
+  return c.startsWith("#") ? c : (MARK[c] ?? t[c]);
+}
+
+// The picker's status glyph: working spins, idle is a ring, others a dot.
+function statusGlyph(t, st) {
+  if (st === "working") return svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900);
+  return div().flex_none().text_size(11).text_color(t[st] ?? t.dim).child(st === "idle" ? "○" : st ? "●" : "·");
+}
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -143,6 +172,13 @@ export default class Tabs extends View {
     const t = theme();
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
+    // The current space's color marks the bar, so you can tell where you are.
+    const here = space ? spaceColor(t, space) : t.border;
+    // The active tab takes the focused pane header's color (my-pane's TINT_FOCUSED
+    // over the terminal background), so the two read as one piece.
+    const mix = (a, b, k) => "#" + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * k + parseInt(b.slice(i, i + 2), 16) * (1 - k)).toString(16).padStart(2, "0")).join("");
+    const hex = (c) => /^#[0-9a-f]{6}$/i.test(c);
+    const activeBg = hex(here) && hex(t.background) ? mix(here, t.background, 0x66 / 255) : t.raised;
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
@@ -153,8 +189,8 @@ export default class Tabs extends View {
       const name = c.named ? c.name
         : pane?.program?.shell ? program?.name || title || String(c.index)
         : title || program?.name || String(c.index);
-      return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
-        .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
+      return h_flex().id(`tab-${c.id}`).h(31).px(10).gap(7).rounded_t(7).items_center().flex_none().text_size(12.8)
+        .bg(c.active ? activeBg : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
@@ -177,6 +213,13 @@ export default class Tabs extends View {
       .child(svg("mods/workspace-chrome/files.svg").size(13).flex_none().text_color(t.dim))
       .child(div().min_w(0).truncate().child(clipFirst))
       .when(clipLines.length > 1, el => el.child(div().flex_none().text_color(t.dim).child(`+${clipLines.length - 1}`)));
+    // One chip per space, in sidebar order, with its agents' status; click to switch.
+    const spaceStatus = (p) => h_flex().id(`st-${p.id}`).h(24).pl(4).pr(6).gap(4).flex_none().items_center().rounded(6)
+      .border(1).border_color(p.active ? t.border : t.chrome).bg(p.active ? t.raised : t.chrome)
+      .hover(s => s.bg(t.hover)).tooltip(p.name).on_mouse_down("left", stop)
+      .on_click(() => run("space.select", { id: p.id }))
+      .child(h_flex().size(16).rounded(4).bg(spaceColor(t, p)).items_center().justify_center().text_size(9.5).font_bold().text_color("#ffffff").child([...p.name][0]?.toUpperCase() ?? "?"))
+      .child(statusGlyph(t, p.status));
     const root = layout(), w = window();
     // The bar spans the whole window top: always leave room for the traffic lights.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
@@ -195,10 +238,11 @@ export default class Tabs extends View {
           else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
         }).child(svg(icon).size(14)).child(label);
     };
-    return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+    return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
-      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
+      .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_end().gap(3).overflow_x_scrollbar().children(shown.map(item)))
+      .child(h_flex().flex_none().gap(2).items_center().mr(4).children(spaces().map(spaceStatus)))
       .when(Boolean(clipFirst), el => el.child(clipChip))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
