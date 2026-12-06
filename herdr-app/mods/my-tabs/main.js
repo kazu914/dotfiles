@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, exec, focused, notify, terminalRows } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -11,10 +11,67 @@ function find(node, id) {
   return null;
 }
 
+// Herdr copies a mouse selection on release (copy_on_select) but says nothing.
+// Watch the focused terminal's selection; once it stops moving, compare it with
+// the clipboard and post a toast when they match. Herdr has no copy event, so
+// the clipboard is checked only while a fresh selection is waiting (at most
+// GIVE_UP_MS), never in the background.
+
+const TICK_MS = 100;
+const GIVE_UP_MS = 5000;
+const MAX_ROWS = 128; // terminalRows reads at most this many rows per call
+const PREVIEW_CHARS = 60;
+
+const squash = (s) => s.replace(/\s+/g, "");
+
+function selectedText(terminal, sel) {
+  const [a, b] = sel.start.row < sel.end.row || (sel.start.row === sel.end.row && sel.start.col <= sel.end.col)
+    ? [sel.start, sel.end] : [sel.end, sel.start];
+  const read = terminalRows(terminal, a.row, Math.min(b.row - a.row + 1, MAX_ROWS));
+  if (!read) return null;
+  return read.rows.map((r, i) => {
+    let col = 0;
+    return r.cells.filter((c) => {
+      const at = col;
+      col += c.wide ? 2 : 1;
+      return (i > 0 || at >= a.col) && (a.row + i < b.row || at <= b.col);
+    }).map((c) => c.text).join("");
+  }).join("\n");
+}
+
+function watchCopies(cx) {
+  cx.spawn(async (cx) => {
+    let key = null, since = 0, done = true;
+    for (;;) {
+      await cx.sleep(TICK_MS);
+      const f = focused();
+      const terminal = f?.shown ?? f?.terminal;
+      const sel = terminal ? f.selection : null;
+      const next = sel ? `${terminal}:${sel.start.row},${sel.start.col}-${sel.end.row},${sel.end.col}` : null;
+      if (next !== key) { key = next; since = Date.now(); done = !sel; continue; }
+      if (done) continue;
+      if (Date.now() - since > GIVE_UP_MS) { done = true; continue; }
+      const want = selectedText(terminal, sel);
+      if (want === null || !squash(want)) { done = true; continue; }
+      // Without a UTF-8 locale pbpaste turns non-ASCII text into "?".
+      const r = await exec("/usr/bin/env", ["LANG=en_US.UTF-8", "pbpaste"]).catch(() => null);
+      const clip = r?.stdout ?? "";
+      // A selection over MAX_ROWS rows is compared by its first rows only.
+      if (!squash(clip).startsWith(squash(want))) continue;
+      done = true;
+      const lines = clip.replace(/\n+$/, "").split("\n").length;
+      const first = clip.trim().split("\n", 1)[0];
+      const preview = first.length > PREVIEW_CHARS ? `${first.slice(0, PREVIEW_CHARS)}…` : first;
+      notify({ title: lines > 1 ? `Copied ${lines} lines` : "Copied", body: preview, level: "success", timeout: 1500 });
+    }
+  });
+}
+
 export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    watchCopies(cx);
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
