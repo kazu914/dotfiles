@@ -24,6 +24,26 @@ const PREVIEW_CHARS = 60;
 
 const squash = (s) => s.replace(/\s+/g, "");
 
+// Without a UTF-8 locale pbpaste turns non-ASCII text into "?".
+async function readClipboard() {
+  const r = await exec("/usr/bin/env", ["LANG=en_US.UTF-8", "pbpaste"]).catch(() => null);
+  return r?.stdout ?? "";
+}
+
+// Like a tmux status line showing the clipboard: poll it and redraw only on change.
+const CLIP_POLL_MS = 1000;
+const CLIP_TOOLTIP_LINES = 8;
+
+function watchClipboard(view, cx) {
+  cx.spawn(async (cx) => {
+    for (;;) {
+      const clip = await readClipboard();
+      if (clip !== view.clip) { view.clip = clip; cx.notify(); }
+      await cx.sleep(CLIP_POLL_MS);
+    }
+  });
+}
+
 function selectedText(terminal, sel) {
   const [a, b] = sel.start.row < sel.end.row || (sel.start.row === sel.end.row && sel.start.col <= sel.end.col)
     ? [sel.start, sel.end] : [sel.end, sel.start];
@@ -53,9 +73,7 @@ function watchCopies(cx) {
       if (Date.now() - since > GIVE_UP_MS) { done = true; continue; }
       const want = selectedText(terminal, sel);
       if (want === null || !squash(want)) { done = true; continue; }
-      // Without a UTF-8 locale pbpaste turns non-ASCII text into "?".
-      const r = await exec("/usr/bin/env", ["LANG=en_US.UTF-8", "pbpaste"]).catch(() => null);
-      const clip = r?.stdout ?? "";
+      const clip = await readClipboard();
       // A selection over MAX_ROWS rows is compared by its first rows only.
       if (!squash(clip).startsWith(squash(want))) continue;
       done = true;
@@ -71,7 +89,9 @@ export default class Tabs extends View {
   init(_props, cx) {
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
+    this.clip = "";
     watchCopies(cx);
+    watchClipboard(this, cx);
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -149,6 +169,14 @@ export default class Tabs extends View {
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
+    const clipLines = this.clip.replace(/\n+$/, "").split("\n");
+    const clipFirst = clipLines.find(l => l.trim())?.trim().replace(/\s+/g, " ") ?? "";
+    const clipChip = h_flex().id("clipboard").h(26).px(8).gap(6).flex_none().max_w(320).items_center().rounded(6)
+      .text_size(12).text_color(t.muted).bg(t.surface)
+      .tooltip(clipLines.slice(0, CLIP_TOOLTIP_LINES).join("\n") + (clipLines.length > CLIP_TOOLTIP_LINES ? "\n…" : ""))
+      .child(svg("mods/workspace-chrome/files.svg").size(13).flex_none().text_color(t.dim))
+      .child(div().min_w(0).truncate().child(clipFirst))
+      .when(clipLines.length > 1, el => el.child(div().flex_none().text_color(t.dim).child(`+${clipLines.length - 1}`)));
     const root = layout(), w = window();
     // The bar spans the whole window top: always leave room for the traffic lights.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
@@ -171,6 +199,7 @@ export default class Tabs extends View {
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
+      .when(Boolean(clipFirst), el => el.child(clipChip))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
