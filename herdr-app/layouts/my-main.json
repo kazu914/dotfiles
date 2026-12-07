@@ -150,6 +150,19 @@
           "gap": 8
         }
       ]
+    },
+    {
+      "id": "status",
+      "type": "block",
+      "content": {
+        "mod": "my-tabs",
+        "props": {
+          "status": true
+        }
+      },
+      "size": {
+        "px": 30
+      }
     }
   ],
   "background": "canvas",

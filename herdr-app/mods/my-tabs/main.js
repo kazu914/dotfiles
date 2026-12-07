@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, setShared, exec, focused, notify, terminalRows } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings, nextCommand, setShared, exec, focused, notify, terminalRows, props } from "herdr";
 
 // Space colors: same rule and shared "space.colors" store as my-picker, so the
 // chips here match the picker's.
@@ -30,6 +30,9 @@ function statusGlyph(t, st) {
   if (st === "working") return svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900);
   return div().flex_none().text_size(11).text_color(t[st] ?? t.dim).child(st === "idle" ? "○" : st ? "●" : "·");
 }
+
+// Keeps a press on a control from reaching the bar (window drag, tab press).
+const stop = (_e, cx) => cx.stop_propagation();
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -114,13 +117,19 @@ function watchCopies(cx) {
   });
 }
 
+// The layout places this mod twice: the tab bar on top, and with
+// props { status: true } the status bar at the bottom.
 export default class Tabs extends View {
   init(_props, cx) {
+    this.status = Boolean(props()?.status);
+    if (this.status) {
+      this.clip = "";
+      watchCopies(cx);
+      watchClipboard(this, cx);
+      return;
+    }
     this.pressed = null;
     this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
-    this.clip = "";
-    watchCopies(cx);
-    watchClipboard(this, cx);
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -168,7 +177,31 @@ export default class Tabs extends View {
     localStorage.setItem("panels", JSON.stringify(this.panels));
   }
 
+  // Bottom bar: each space's agent status on the left, the clipboard on the right.
+  renderStatus() {
+    const t = theme();
+    const clipLines = this.clip.replace(/\n+$/, "").split("\n");
+    const clipFirst = clipLines.find(l => l.trim())?.trim().replace(/\s+/g, " ") ?? "";
+    const clipChip = h_flex().id("clipboard").h(26).px(8).gap(6).flex_none().max_w(320).items_center().rounded(6)
+      .text_size(12).text_color(t.muted).bg(t.surface)
+      .tooltip(clipLines.slice(0, CLIP_TOOLTIP_LINES).join("\n") + (clipLines.length > CLIP_TOOLTIP_LINES ? "\n…" : ""))
+      .child(svg("mods/workspace-chrome/files.svg").size(13).flex_none().text_color(t.dim))
+      .child(div().min_w(0).truncate().child(clipFirst))
+      .when(clipLines.length > 1, el => el.child(div().flex_none().text_color(t.dim).child(`+${clipLines.length - 1}`)));
+    // One chip per space, in sidebar order, with its agents' status; click to switch.
+    const spaceStatus = (p) => h_flex().id(`st-${p.id}`).h(24).pl(4).pr(6).gap(4).flex_none().items_center().rounded(6)
+      .border(1).border_color(p.active ? t.border : t.chrome).bg(p.active ? t.raised : t.chrome)
+      .hover(s => s.bg(t.hover)).tooltip(p.name).on_mouse_down("left", stop)
+      .on_click(() => run("space.select", { id: p.id }))
+      .child(h_flex().size(16).rounded(4).bg(spaceColor(t, p)).items_center().justify_center().text_size(9.5).font_bold().text_color("#ffffff").child([...p.name][0]?.toUpperCase() ?? "?"))
+      .child(statusGlyph(t, p.status));
+    return h_flex().size_full().min_w(0).px(10).gap(8).items_center().bg(t.chrome).border_t(1).border_color(t.border)
+      .child(h_flex().flex_1().min_w(0).gap(2).items_center().children(spaces().map(spaceStatus)))
+      .when(Boolean(clipFirst), el => el.child(clipChip));
+  }
+
   render() {
+    if (this.status) return this.renderStatus();
     const t = theme();
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
@@ -179,7 +212,6 @@ export default class Tabs extends View {
     const mix = (a, b, k) => "#" + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * k + parseInt(b.slice(i, i + 2), 16) * (1 - k)).toString(16).padStart(2, "0")).join("");
     const hex = (c) => /^#[0-9a-f]{6}$/i.test(c);
     const activeBg = hex(here) && hex(t.background) ? mix(here, t.background, 0x66 / 255) : t.raised;
-    const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
     const item = (c, i) => {
@@ -205,21 +237,6 @@ export default class Tabs extends View {
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
-    const clipLines = this.clip.replace(/\n+$/, "").split("\n");
-    const clipFirst = clipLines.find(l => l.trim())?.trim().replace(/\s+/g, " ") ?? "";
-    const clipChip = h_flex().id("clipboard").h(26).px(8).gap(6).flex_none().max_w(320).items_center().rounded(6)
-      .text_size(12).text_color(t.muted).bg(t.surface)
-      .tooltip(clipLines.slice(0, CLIP_TOOLTIP_LINES).join("\n") + (clipLines.length > CLIP_TOOLTIP_LINES ? "\n…" : ""))
-      .child(svg("mods/workspace-chrome/files.svg").size(13).flex_none().text_color(t.dim))
-      .child(div().min_w(0).truncate().child(clipFirst))
-      .when(clipLines.length > 1, el => el.child(div().flex_none().text_color(t.dim).child(`+${clipLines.length - 1}`)));
-    // One chip per space, in sidebar order, with its agents' status; click to switch.
-    const spaceStatus = (p) => h_flex().id(`st-${p.id}`).h(24).pl(4).pr(6).gap(4).flex_none().items_center().rounded(6)
-      .border(1).border_color(p.active ? t.border : t.chrome).bg(p.active ? t.raised : t.chrome)
-      .hover(s => s.bg(t.hover)).tooltip(p.name).on_mouse_down("left", stop)
-      .on_click(() => run("space.select", { id: p.id }))
-      .child(h_flex().size(16).rounded(4).bg(spaceColor(t, p)).items_center().justify_center().text_size(9.5).font_bold().text_color("#ffffff").child([...p.name][0]?.toUpperCase() ?? "?"))
-      .child(statusGlyph(t, p.status));
     const root = layout(), w = window();
     // The bar spans the whole window top: always leave room for the traffic lights.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
@@ -242,8 +259,6 @@ export default class Tabs extends View {
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_end().gap(3).overflow_x_scrollbar().children(shown.map(item)))
-      .child(h_flex().flex_none().gap(2).items_center().mr(4).children(spaces().map(spaceStatus)))
-      .when(Boolean(clipFirst), el => el.child(clipChip))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
