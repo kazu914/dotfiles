@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Conductor",
+  "palette": [
+    { "title": "Agent conductor (toggle)", "command": "agent-conductor.toggle", "words": "conductor agent orchestrator workers" }
+  ]
+}

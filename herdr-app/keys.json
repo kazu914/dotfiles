@@ -16,6 +16,7 @@
     "alt-shift-h": "my-tabs.move-left",
     "cmd-b": "mod.open:my-picker",
     "ctrl-s s": "mod.open:my-sessions",
+    "ctrl-s m": "agent-conductor.toggle",
     "cmd-shift-b": "layout.toggle:sidebar"
   },
   "terminal": {

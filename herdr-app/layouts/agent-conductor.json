@@ -1,0 +1,94 @@
+{
+  "id": "root",
+  "title": "Conductor",
+  "type": "column",
+  "children": [
+    {
+      "id": "tabs",
+      "type": "block",
+      "content": {
+        "mod": "my-tabs"
+      },
+      "size": {
+        "px": 38
+      },
+      "window_drag": true
+    },
+    {
+      "id": "conductor-body",
+      "type": "row",
+      "divider": {
+        "width": 1,
+        "color": "border"
+      },
+      "children": [
+        {
+          "id": "conductor-agent",
+          "type": "block",
+          "content": {
+            "terminal": "conductor"
+          },
+          "size": {
+            "weight": 1
+          },
+          "min": 360,
+          "background": "background"
+        },
+        {
+          "id": "conductor-canvas",
+          "type": "block",
+          "content": {
+            "mod": "agent-conductor"
+          },
+          "size": {
+            "weight": 1
+          },
+          "min": 300
+        }
+      ]
+    },
+    {
+      "id": "status",
+      "type": "row",
+      "resizable": false,
+      "children": [
+        {
+          "id": "status-bar",
+          "type": "block",
+          "content": {
+            "mod": "my-tabs",
+            "props": {
+              "status": true
+            }
+          }
+        },
+        {
+          "id": "conductor-indicator",
+          "type": "block",
+          "content": {
+            "mod": "agent-conductor",
+            "props": {
+              "indicator": true
+            }
+          },
+          "size": {
+            "px": 300
+          }
+        }
+      ],
+      "size": {
+        "px": 30
+      }
+    }
+  ],
+  "background": "canvas",
+  "terminal_padding": [
+    14,
+    12
+  ],
+  "titlebar": "none",
+  "traffic_lights": [
+    12,
+    13
+  ]
+}

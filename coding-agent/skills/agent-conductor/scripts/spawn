@@ -1,0 +1,68 @@
+#!/bin/sh
+# Start a coding agent in a background herdr-core terminal, whatever tool it is.
+#
+#   spawn <name> [--role worker|conductor] [--kind KIND] [--cwd DIR] [--task TEXT]
+#                [--no-parent] [--keep]
+#
+# KIND defaults to WORKER_KIND (or CONDUCTOR_KIND for --role conductor) from
+# ${XDG_CONFIG_HOME:-~/.config}/agent-conductor/config, a sh file such as:
+#   CONDUCTOR_KIND=opencode
+#   WORKER_KIND=claude
+# Both default to opencode. The agent runs through the user's interactive
+# shell, so PATH entries and shell functions from ~/.zshrc apply even though
+# herdr-core starts terminals from the login environment.
+#
+# The agent is started empty; once it reports it is ready, TEXT (if given) is
+# sent as its first message. Prints the terminal as JSON (hc run's output),
+# then the readiness wait and the send result, one JSON object per line.
+# Exit 3: the agent is not ready (e.g. a trust dialog), so TEXT was not sent.
+set -eu
+
+usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+[ $# -ge 1 ] || usage
+name=$1; shift
+role=worker kind= cwd=$PWD task= flags=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --role) role=$2; shift 2 ;;
+    --kind) kind=$2; shift 2 ;;
+    --cwd) cwd=$2; shift 2 ;;
+    --task) task=$2; shift 2 ;;
+    --no-parent) flags="$flags --no-parent"; shift ;;
+    --keep) flags="$flags --keep"; shift ;;
+    *) usage ;;
+  esac
+done
+
+CONDUCTOR_KIND=opencode
+WORKER_KIND=opencode
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/agent-conductor/config
+# shellcheck disable=SC1090
+[ -f "$conf" ] && . "$conf"
+if [ -z "$kind" ]; then
+  case $role in
+    conductor) kind=$CONDUCTOR_KIND ;;
+    worker) kind=$WORKER_KIND ;;
+    *) usage ;;
+  esac
+fi
+
+case $kind in
+  codex) cmd='codex --no-daemon' ;; # hc: without it Codex runs commands outside the terminal
+  *) cmd=$kind ;;
+esac
+
+# shellcheck disable=SC2086
+hc run --bg --json --name "$name" --cwd "$cwd" $flags -- "${SHELL:-/bin/zsh}" -ic "$cmd"
+ready=$(hc wait "$name" --timeout 120)
+printf '%s\n' "$ready"
+[ -n "$task" ] || exit 0
+case $ready in
+  *'"status":"idle"'*|*'"status":"done"'*) hc send "$name" "$task" ;;
+  *)
+    # A trust or login dialog (blocked), or no readiness yet: a person decides.
+    printf '%s\n' "{\"first_message\":{\"sent\":false,\"reason\":\"not ready; read it with: hc read $name --lines 0\"}}"
+    exit 3
+    ;;
+esac
