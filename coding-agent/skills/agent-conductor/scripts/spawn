@@ -12,9 +12,14 @@
 # shell, so PATH entries and shell functions from ~/.zshrc apply even though
 # herdr-core starts terminals from the login environment.
 #
+# Each worker gets a pane in a new herdr-app space of its own: fresh
+# herdr.space and herdr.tab ids that Herdr doesn't know yet become a new
+# space and tab, named after the worker's repo (or folder). The conductor
+# gets none; the agent-conductor screen shows it.
+#
 # The agent is started empty; once it reports it is ready, TEXT (if given) is
 # sent as its first message. Prints the terminal as JSON (hc run's output),
-# then the readiness wait and the send result, one JSON object per line.
+# then each readiness wait and the send result, one JSON object per line.
 # Exit 3: the agent is not ready (e.g. a trust dialog), so TEXT was not sent.
 set -eu
 
@@ -53,16 +58,37 @@ case $kind in
   *) cmd=$kind ;;
 esac
 
+# Ids shaped like Herdr's own: a prefix and 32 hex digits.
+newid() {
+  id=$1$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  [ ${#id} -eq $((${#1} + 32)) ] || { echo "spawn: cannot make a $1 id" >&2; exit 1; }
+  printf '%s\n' "$id"
+}
+if [ "$role" = worker ]; then
+  space=$(newid sp)
+  tab=$(newid tb)
+  flags="$flags --label herdr.space=$space --label herdr.tab=$tab"
+fi
+
 # shellcheck disable=SC2086
 hc run --bg --json --name "$name" --cwd "$cwd" $flags -- "${SHELL:-/bin/zsh}" -ic "$cmd"
-ready=$(hc wait "$name" --timeout 120)
-printf '%s\n' "$ready"
+# Up to 120 seconds in all. A wait also ends when someone messages the caller
+# (reason "message"; the text is already in its input): no news about the
+# agent, so wait again for the time left. A wait on an agent that has already
+# stopped working comes back at once with its current status.
+deadline=$(($(date +%s) + 120)) left=120
+while :; do
+  ready=$(hc wait "$name" --timeout "$left")
+  printf '%s\n' "$ready"
+  case $ready in *'"reason":"message"'*) ;; *) break ;; esac
+  left=$((deadline - $(date +%s)))
+  [ "$left" -gt 0 ] || break
+done
 [ -n "$task" ] || exit 0
 case $ready in
-  *'"status":"idle"'*|*'"status":"done"'*) hc send "$name" "$task" ;;
-  *)
-    # A trust or login dialog (blocked), or no readiness yet: a person decides.
-    printf '%s\n' "{\"first_message\":{\"sent\":false,\"reason\":\"not ready; read it with: hc read $name --lines 0\"}}"
-    exit 3
-    ;;
+  *'"reason":"message"'*) ;; # time ran out on messages alone: no readiness
+  *'"status":"idle"'*|*'"status":"done"'*) hc send "$name" "$task"; exit ;;
 esac
+# A trust or login dialog (blocked), or no readiness yet: a person decides.
+printf '%s\n' "{\"first_message\":{\"sent\":false,\"reason\":\"not ready; read it with: hc read $name --lines 0\"}}"
+exit 3

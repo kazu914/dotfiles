@@ -192,7 +192,10 @@ export default class Tabs extends View {
     const spaceStatus = (p) => h_flex().id(`st-${p.id}`).h(24).pl(4).pr(6).gap(4).flex_none().items_center().rounded(6)
       .border(1).border_color(p.active ? t.border : t.chrome).bg(p.active ? t.raised : t.chrome)
       .hover(s => s.bg(t.hover)).tooltip(p.name).on_mouse_down("left", stop)
-      .on_click(() => run("space.select", { id: p.id }))
+      .on_click(() => {
+        run("space.select", { id: p.id });
+        if (shared("layout") === "agent-conductor") run("layout.switch", { name: "my-main" });
+      })
       .child(h_flex().size(16).rounded(4).bg(spaceColor(t, p)).items_center().justify_center().text_size(9.5).font_bold().text_color("#ffffff").child([...p.name][0]?.toUpperCase() ?? "?"))
       .child(statusGlyph(t, p.status));
     return h_flex().size_full().min_w(0).px(10).gap(8).items_center().bg(t.chrome).border_t(1).border_color(t.border)

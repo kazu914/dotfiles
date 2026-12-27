@@ -47,6 +47,7 @@ export default class Picker extends View {
           this.confirmed = true;
           this.close();
           run("tab.select", { id: item.c.id });
+          if (shared("layout") === "agent-conductor") run("layout.switch", { name: "my-main" });
         }
       } else this.go(this.rows()[this.at]);
     });
@@ -107,7 +108,10 @@ export default class Picker extends View {
     if (!r) return;
     this.confirmed = true;
     this.close();
-    if (r.kind === "space") run("space.select", { id: r.w.id });
+    if (r.kind === "space") {
+      run("space.select", { id: r.w.id });
+      if (shared("layout") === "agent-conductor") run("layout.switch", { name: "my-main" });
+    }
     else if (r.kind === "new") run("space.new", r.machine ? { machine: r.machine } : {});
   }
 
@@ -239,6 +243,7 @@ export default class Picker extends View {
               this.confirmed = true;
               this.close();
               run("tab.select", { id: c.id });
+              if (shared("layout") === "agent-conductor") run("layout.switch", { name: "my-main" });
             })
             .child(this.glyph(t, st))
             .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(here ? t.foreground : t.muted).when(here, (d) => d.font_semibold()).child(shown))

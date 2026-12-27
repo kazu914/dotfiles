@@ -10,7 +10,7 @@
 // - no props: the canvas in agent-conductor, beside the conductor's terminal. It starts
 //   the conductor when none is running and renders the conductor's canvas
 //   file (see CANVAS below). With no canvas file it shows the agents and the
-//   board.
+//   board. User tasks stay visible independently of the custom canvas.
 //
 // The conductor is the herdr-core terminal named "conductor". It is started with
 // coding-agent/skills/agent-conductor/scripts/spawn in the dotfiles (found through
@@ -29,6 +29,7 @@ const LAYOUT = "agent-conductor";
 // drawn live instead of shown as code:
 //   ```herdr-agents```        every agent but the conductor
 //   ```herdr-board```         the board file
+//   ```herdr-tasks```         the user tasks file (prepended when not placed explicitly)
 //   ```herdr-image```         "<file> [height]": an image the conductor saved
 //                             in ~/.config/herdr-app/mods/agent-conductor/canvas/
 const DEFAULT_CANVAS = "```herdr-agents\n```\n\n### Board\n\n```herdr-board\n```\n";
@@ -108,6 +109,7 @@ export default class Conductor extends View {
       return;
     }
     this.board = "";
+    this.tasks = "";
     this.canvas = "";
     this.starting = false;
     this.error = null;
@@ -171,6 +173,7 @@ export default class Conductor extends View {
       await runArgv("mkdir", ["-p", this.state, `${appHome()}/mods/agent-conductor/canvas`]);
       for (;;) {
         this.board = (await readTextFile(`${this.state}/board.md`)) ?? "";
+        this.tasks = (await readTextFile(`${this.state}/tasks.md`)) ?? "";
         this.canvas = (await readTextFile(`${this.state}/canvas.md`)) ?? "";
         cx.notify();
         await watchFolder(this.state);
@@ -278,16 +281,22 @@ export default class Conductor extends View {
         .on_click((_e, cx) => { cx.spawn(async (cx) => this.start(cx)); })
         .child("Start")));
     const markdown = this.canvas.trim() ? this.canvas : DEFAULT_CANVAS;
+    const canvasParts = parts(markdown);
+    if (!canvasParts.some((p) => p.kind === "herdr-tasks")) canvasParts.unshift({ kind: "herdr-tasks", body: "" });
     return v_flex().size_full().bg(t.chrome).text_size(12)
       .child(head)
       .when(Boolean(this.error), (el) => el.child(div().px(10).py(6).text_size(11).text_color(t.blocked).child(this.error)))
       .child(v_flex().id("conductor-canvas").flex_1().overflow_y_scrollbar().px(14).py(10).gap(10)
-        .children(parts(markdown).map((p, i) => this.part(t, p, i, { workers, others }))));
+        .children(canvasParts.map((p, i) => this.part(t, p, i, { workers, others }))));
   }
 
   part(t, p, i, { workers, others }) {
     if (p.kind === "markdown") return div().text_color(t.foreground).child(TextView.markdown(`conductor-md-${i}`, p.text));
     if (p.kind === "herdr-agents") return this.section(t, "Agents", [...workers, ...others], "No agents");
+    if (p.kind === "herdr-tasks") {
+      return div().text_color(t.foreground).child(this.tasks.trim() ? TextView.markdown(`conductor-tasks-${i}`, this.tasks)
+        : div().text_color(t.dim).child("依頼タスクはまだ記録されていません。コンダクターが依頼と進捗をここに記録します。"));
+    }
     if (p.kind === "herdr-board") {
       return div().text_color(t.foreground).child(this.board.trim() ? TextView.markdown(`conductor-board-${i}`, this.board)
         : div().text_color(t.dim).child("The conductor keeps its work board here."));
