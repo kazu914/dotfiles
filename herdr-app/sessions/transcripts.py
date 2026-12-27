@@ -6,7 +6,6 @@ import json
 import os
 import sqlite3
 import stat
-import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,7 +16,7 @@ from urllib.parse import quote
 _MAX_INDEX_FILES = 1000
 _MAX_INDEX_BYTES = 16 * 1024 * 1024
 _MAX_INDEX_SECONDS = 2.0
-_MAX_METADATA_BYTES = 64 * 1024
+_MAX_METADATA_BYTES = 256 * 1024
 _MAX_MESSAGE_BYTES = 8 * 1024 * 1024
 _MAX_LIMIT = 500
 _MAX_LINE_BYTES = 1024 * 1024
@@ -25,11 +24,8 @@ _MAX_MESSAGES = 80
 _MAX_MESSAGE_TEXT_BYTES = 8 * 1024
 _MAX_MESSAGES_JSON_BYTES = 256 * 1024
 _MAX_OPENCODE_ROWS = 80
-_INDEX_CACHE_TTL = 3.0
 _SOURCE_ORDER = ("claude", "codex", "opencode")
 _SOURCES = frozenset(_SOURCE_ORDER)
-_INDEX_CACHE_LOCK = threading.Lock()
-_INDEX_CACHE: tuple[tuple[str, ...], float, list[dict[str, Any]]] | None = None
 
 
 def _limit(value: Any, default: int) -> int:
@@ -123,13 +119,35 @@ def _opencode_db() -> Path:
     return data_home / "opencode" / "opencode.db"
 
 
+def _prompt_text(text: str) -> str:
+    """A person's prompt, or "" for injected context (slash command echoes, AGENTS.md, env)."""
+    text = text.strip()
+    if not text or text.startswith(("<", "# AGENTS.md", "Caveat:", "The following is the Codex agent history")):
+        return ""
+    return text
+
+
+def _codex_user_text(payload: Any) -> str:
+    if not isinstance(payload, dict) or payload.get("type") != "message" or payload.get("role") != "user":
+        return ""
+    content = payload.get("content")
+    if not isinstance(content, list):
+        return ""
+    for block in content:
+        if isinstance(block, dict) and block.get("type") in ("input_text", "text") and isinstance(block.get("text"), str):
+            text = _prompt_text(block["text"])
+            if text:
+                return text
+    return ""
+
+
 def _index_jsonl(source: str, path: Path, session_id: str) -> dict[str, Any] | None:
     info = _regular_file(path)
     if info is None:
         return None
     title = ""
+    named = ""
     cwd = ""
-    updated_at = ""
     started = time.monotonic()
     for record in _json_objects(path, min(info.st_size, _MAX_METADATA_BYTES)):
         if time.monotonic() - started > 0.15:
@@ -137,25 +155,31 @@ def _index_jsonl(source: str, path: Path, session_id: str) -> dict[str, Any] | N
         kind = record.get("type")
         if source == "claude":
             cwd = cwd or (record.get("cwd") if isinstance(record.get("cwd"), str) else "")
-            updated_at = _timestamp(record.get("timestamp")) or updated_at
             message = record.get("message")
-            if not title and kind == "user" and isinstance(message, dict):
-                title = _text_content(message.get("content"))
+            if not title and kind == "user" and not record.get("isMeta") and isinstance(message, dict):
+                title = _prompt_text(_text_content(message.get("content")))
         else:
-            if kind == "session_meta":
-                payload = record.get("payload")
-                if isinstance(payload, dict):
-                    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else cwd
-                    meta_id = payload.get("id")
-                    session_id = meta_id if isinstance(meta_id, str) else session_id
-            if kind == "event_msg":
-                payload = record.get("payload")
-                if isinstance(payload, dict) and payload.get("type") == "user_message" and not title:
-                    title = _text_content(payload.get("message"))
-                updated_at = _timestamp(record.get("timestamp")) or updated_at
-    if not updated_at:
-        updated_at = str(int(info.st_mtime))
-    return {"source": source, "session_id": session_id, "title": title[:500], "cwd": cwd, "updated_at": updated_at,
+            payload = record.get("payload")
+            if kind == "session_meta" and isinstance(payload, dict):
+                cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else cwd
+                meta_id = payload.get("id")
+                session_id = meta_id if isinstance(meta_id, str) else session_id
+            elif not title and kind == "event_msg" and isinstance(payload, dict) and payload.get("type") == "user_message":
+                title = _prompt_text(_text_content(payload.get("message")))
+            elif not title and kind == "response_item":
+                title = _codex_user_text(payload)
+        if title and cwd:
+            break
+    if source == "claude" and info.st_size > _MAX_METADATA_BYTES // 4:
+        # Claude Code appends its session titles as it goes: the last one wins.
+        for record in _json_objects(path, _MAX_METADATA_BYTES // 4, tail=True):
+            if record.get("type") == "custom-title" and isinstance(record.get("customTitle"), str):
+                named = record["customTitle"]
+            elif record.get("type") == "ai-title" and isinstance(record.get("aiTitle"), str) and not named:
+                named = record["aiTitle"]
+    # Transcripts are appended to: the file's mtime is the last activity.
+    return {"source": source, "session_id": session_id, "title": (named or title)[:500], "cwd": cwd,
+            "updated_at": str(info.st_mtime),
             "_path": str(path), "_mtime": info.st_mtime, "_size": info.st_size}
 
 
@@ -189,7 +213,7 @@ def _opencode_sessions() -> list[dict[str, Any]]:
     return sessions
 
 
-def _epoch_seconds(value: Any) -> float | None:
+def epoch_seconds(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -214,24 +238,8 @@ def _epoch_seconds(value: Any) -> float | None:
 
 def _updated_order(item: dict[str, Any]) -> tuple[float, str]:
     updated = item.get("updated_at", "")
-    normalized = _epoch_seconds(updated)
+    normalized = epoch_seconds(updated)
     return (normalized if normalized is not None else float(item.get("_mtime", 0)), str(updated))
-
-
-def _cache_key() -> tuple[str, ...]:
-    return tuple(str(path.expanduser().absolute()) for path in (_claude_projects(), *_codex_roots(), _opencode_db()))
-
-
-def _cached_index() -> list[dict[str, Any]]:
-    global _INDEX_CACHE
-    key = _cache_key()
-    now = time.monotonic()
-    with _INDEX_CACHE_LOCK:
-        if _INDEX_CACHE is not None and _INDEX_CACHE[0] == key and now < _INDEX_CACHE[1]:
-            return [item.copy() for item in _INDEX_CACHE[2]]
-        index = _build_index()
-        _INDEX_CACHE = (key, time.monotonic() + _INDEX_CACHE_TTL, index)
-        return [item.copy() for item in index]
 
 
 def _build_index() -> list[dict[str, Any]]:
@@ -325,7 +333,7 @@ def list_transcripts(limit: int = 150) -> list[dict]:
     count = _limit(limit, 150)
     if count == 0:
         return []
-    indexed = _cached_index()
+    indexed = _build_index()
     by_source = {source: [] for source in _SOURCE_ORDER}
     for item in indexed:
         by_source[item["source"]].append(item)
@@ -363,6 +371,8 @@ def _claude_messages(path: Path, limit: int) -> list[dict]:
         if not isinstance(message, dict):
             continue
         text = _text_content(message.get("content"))
+        if record["type"] == "user":
+            text = _prompt_text(text)
         if text:
             records.append({"role": record["type"], "text": text, "timestamp": _timestamp(record.get("timestamp"))})
     return records[-limit:] if limit else []
@@ -390,6 +400,8 @@ def _codex_messages(path: Path, limit: int) -> list[dict]:
                 text = "\n".join(block["text"].strip() for block in content
                                   if isinstance(block, dict) and block.get("type") in ("input_text", "output_text")
                                   and isinstance(block.get("text"), str) and block["text"].strip())
+            if role == "user":
+                text = _prompt_text(text)
             if text:
                 response.append({"role": role, "text": text, "timestamp": _timestamp(record.get("timestamp"))})
     selected = events or response
@@ -483,7 +495,7 @@ def get_messages(source: str, session_id: str, limit: int = 80) -> list[dict]:
     if not isinstance(source, str) or source not in _SOURCES or not isinstance(session_id, str) or not session_id or not count:
         return []
     count = min(count, _MAX_MESSAGES)
-    matches = [item for item in _cached_index() if item.get("source") == source and item.get("session_id") == session_id]
+    matches = [item for item in _build_index() if item.get("source") == source and item.get("session_id") == session_id]
     if not matches:
         return []
     item = matches[0]

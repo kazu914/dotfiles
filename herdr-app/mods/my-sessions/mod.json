@@ -1,0 +1,14 @@
+{
+  "place": "none",
+  "title": "Sessions",
+  "overlay": {
+    "kind": "popup",
+    "at": "top",
+    "offset": 40,
+    "width": 1040,
+    "height": 0.8
+  },
+  "palette": [
+    { "title": "Agent sessions", "command": "mod.open", "args": { "name": "my-sessions" }, "words": "claude codex opencode resume history" }
+  ]
+}

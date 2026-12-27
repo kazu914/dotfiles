@@ -149,6 +149,9 @@ class TranscriptTests(unittest.TestCase):
             {"type": "session_meta", "payload": {"id": "codex-time"}},
             {"type": "event_msg", "timestamp": "1704153600", "payload": {"type": "user_message", "message": "middle"}},
         ])
+        # Transcript files are ordered by their last write.
+        os.utime(claude, (1704067200, 1704067200))
+        os.utime(codex, (1704153600, 1704153600))
         db = self.data / "opencode" / "opencode.db"
         db.parent.mkdir(parents=True)
         connection = sqlite3.connect(db)
@@ -159,10 +162,10 @@ class TranscriptTests(unittest.TestCase):
 
         rows = transcripts.list_transcripts(limit=3)
         self.assertEqual([row["source"] for row in rows], ["opencode", "codex", "claude"])
-        self.assertEqual(transcripts._epoch_seconds("2024-01-01T00:00:00Z"), 1704067200.0)
-        self.assertEqual(transcripts._epoch_seconds(1704067200), 1704067200.0)
-        self.assertEqual(transcripts._epoch_seconds(1704067200000), 1704067200.0)
-        self.assertEqual(transcripts._epoch_seconds("1704067200"), 1704067200.0)
+        self.assertEqual(transcripts.epoch_seconds("2024-01-01T00:00:00Z"), 1704067200.0)
+        self.assertEqual(transcripts.epoch_seconds(1704067200), 1704067200.0)
+        self.assertEqual(transcripts.epoch_seconds(1704067200000), 1704067200.0)
+        self.assertEqual(transcripts.epoch_seconds("1704067200"), 1704067200.0)
 
     def test_index_cache_key_tracks_environment_overrides(self):
         first = self.claude / "projects" / "project" / "first.jsonl"
