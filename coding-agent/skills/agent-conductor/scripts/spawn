@@ -8,9 +8,10 @@
 # ${XDG_CONFIG_HOME:-~/.config}/agent-conductor/config, a sh file such as:
 #   CONDUCTOR_KIND=opencode
 #   WORKER_KIND=claude
-# Both default to opencode. The agent runs through the user's interactive
-# shell, so PATH entries and shell functions from ~/.zshrc apply even though
-# herdr-core starts terminals from the login environment.
+# Both default to opencode. A conductor also gets SKILL.md in its system
+# prompt (opencode, claude; see below). The agent runs through the user's
+# interactive shell, so PATH entries and shell functions from ~/.zshrc apply
+# even though herdr-core starts terminals from the login environment.
 #
 # Each worker gets a pane in a new herdr-app space of its own: fresh
 # herdr.space and herdr.tab ids that Herdr doesn't know yet become a new
@@ -57,6 +58,20 @@ case $kind in
   codex) cmd='codex --no-daemon' ;; # hc: without it Codex runs commands outside the terminal
   *) cmd=$kind ;;
 esac
+
+# The conductor's role goes into its system prompt as well as the first
+# message, so it survives /clear (a new session). opencode loads SKILL.md as
+# an instruction file; that needs a private server (--standalone), since the
+# shared background service doesn't see this environment. Claude gets a
+# pointer to SKILL.md. Other tools only get the first message.
+if [ "$role" = conductor ]; then
+  self=$(readlink -f "$0" 2>/dev/null || printf '%s\n' "$0")
+  skill=$(cd "$(dirname "$self")/.." && pwd)/SKILL.md
+  case $kind in
+    opencode) cmd="OPENCODE_CONFIG_CONTENT='{\"instructions\":[\"$skill\"]}' opencode --standalone" ;;
+    claude) cmd="claude --append-system-prompt 'あなたはコンダクター（agent-conductor）です。$skill を読み、その指示に従ってください。会話が初期化された後も同じです。'" ;;
+  esac
+fi
 
 # Ids shaped like Herdr's own: a prefix and 32 hex digits.
 newid() {

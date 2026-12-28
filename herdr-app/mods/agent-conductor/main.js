@@ -8,9 +8,10 @@
 // - props { peek: address }: the title bar of a floating window that shows one
 //   agent's terminal.
 // - no props: the canvas in agent-conductor, beside the conductor's terminal. It starts
-//   the conductor when none is running and renders the conductor's canvas
-//   file (see CANVAS below). With no canvas file it shows the agents and the
-//   board. User tasks stay visible independently of the custom canvas.
+//   the conductor when none is running, puts its terminal block back when Herdr
+//   dropped it, and renders the conductor's canvas file (see CANVAS below).
+//   With no canvas file it shows the agents and the board. User tasks stay
+//   visible independently of the custom canvas.
 //
 // The conductor is the herdr-core terminal named "conductor". It is started with
 // coding-agent/skills/agent-conductor/scripts/spawn in the dotfiles (found through
@@ -19,10 +20,12 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { terminals, agents, run, theme, props, shared, nextCommand, exec as runArgv, appHome, home, checking, watchFolder, readTextFile, openOverlay, closeOverlay } from "herdr";
+import { terminals, agents, run, theme, props, shared, nextCommand, exec as runArgv, appHome, home, checking, watchFolder, readTextFile, openOverlay, closeOverlay, layout } from "herdr";
 
 const CONDUCTOR = "conductor";
 const LAYOUT = "agent-conductor";
+// The conductor's terminal block, as in layouts/agent-conductor.json.
+const BLOCK = { id: "conductor-agent", type: "block", content: { terminal: CONDUCTOR }, size: { weight: 1 }, min: 360, background: "background" };
 
 // The canvas is Markdown that the conductor writes to
 // ~/.local/state/agent-conductor/canvas.md. Fenced blocks with these languages are
@@ -121,21 +124,47 @@ export default class Conductor extends View {
       } catch (e) {
         this.error = String(e?.message ?? e);
       }
-      if (!conductorTerminal()) {
-        await this.start(cx);
-        // The terminal block gave up attaching while "conductor" did not exist yet.
-        run("layout.hide", { id: "conductor-agent" });
-        cx.timer.after(300, () => {
-          run("layout.show", { id: "conductor-agent" });
-          // The block names the terminal, so focus it by that name.
-          if (conductorTerminal()) run("pane.focus", { terminal: CONDUCTOR });
-        });
-      } else {
-        run("pane.focus", { terminal: CONDUCTOR });
-      }
+      if (!conductorTerminal()) await this.start(cx);
+      else if (this.ensureBlock()) cx.timer.after(300, () => this.focusConductor());
       cx.notify();
     });
     this.watchState(cx);
+  }
+
+  // When the conductor's program ends, Herdr drops its terminal block from
+  // the layout and saves the file without it. Put the block back, before
+  // the canvas. Returns "present", "added", or null when the layout has no
+  // conductor-body to put it in.
+  ensureBlock() {
+    const tree = JSON.parse(JSON.stringify(layout() ?? null));
+    const find = (n, id) => (n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean) ?? null);
+    if (find(tree, BLOCK.id)) return "present";
+    const body = find(tree, "conductor-body");
+    if (!body) {
+      this.error = `The ${LAYOUT} layout has no conductor-body to show the conductor in.`;
+      return null;
+    }
+    body.children = [JSON.parse(JSON.stringify(BLOCK)), ...(body.children ?? [])];
+    run("layout.set", { layout: tree });
+    return "added";
+  }
+
+  // The block names the terminal, so focus it by that name.
+  focusConductor() {
+    if (conductorTerminal()) run("pane.focus", { terminal: CONDUCTOR });
+  }
+
+  // After a (re)start: show the new conductor in its block.
+  attach(cx) {
+    const block = this.ensureBlock();
+    if (!block) return;
+    // An existing block gave up attaching while "conductor" did not exist;
+    // a block just put back attaches on its own.
+    if (block === "present") run("layout.hide", { id: BLOCK.id });
+    cx.timer.after(300, () => {
+      if (block === "present") run("layout.show", { id: BLOCK.id });
+      this.focusConductor();
+    });
   }
 
   toggle() {
@@ -164,6 +193,7 @@ export default class Conductor extends View {
     } catch (e) {
       this.error = String(e?.message ?? e);
     }
+    if (conductorTerminal()) this.attach(cx);
     this.starting = false;
     cx.notify();
   }

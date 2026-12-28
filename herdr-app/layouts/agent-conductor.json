@@ -1,6 +1,5 @@
 {
   "id": "root",
-  "title": "Conductor",
   "type": "column",
   "children": [
     {
@@ -17,10 +16,6 @@
     {
       "id": "conductor-body",
       "type": "row",
-      "divider": {
-        "width": 1,
-        "color": "border"
-      },
       "children": [
         {
           "id": "conductor-agent",
@@ -41,16 +36,19 @@
             "mod": "agent-conductor"
           },
           "size": {
-            "weight": 1
+            "weight": 2
           },
           "min": 300
         }
-      ]
+      ],
+      "divider": {
+        "width": 1,
+        "color": "border"
+      }
     },
     {
       "id": "status",
       "type": "row",
-      "resizable": false,
       "children": [
         {
           "id": "status-bar",
@@ -78,9 +76,11 @@
       ],
       "size": {
         "px": 30
-      }
+      },
+      "resizable": false
     }
   ],
+  "title": "Conductor",
   "background": "canvas",
   "terminal_padding": [
     14,
