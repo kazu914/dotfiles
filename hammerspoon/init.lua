@@ -3,6 +3,7 @@ dofile("ApplicationLaucher.lua")
 -- dofile("BookmarkOpener.lua")
 dofile("VSCodeWorkspaceManager.lua")
 dofile("Audio.lua")
+dofile("HerdrInputSource.lua")
 
 local function openApp(app, path)
   local application = hs.application.find(app)
