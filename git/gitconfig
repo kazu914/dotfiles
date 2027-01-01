@@ -33,3 +33,6 @@
         cmd = difft "$LOCAL" "$REMOTE"
 [pager]
         difftool = true
+[user]
+	name = kazu914
+	email = 43592915+kazu914@users.noreply.github.com
